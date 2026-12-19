@@ -37,9 +37,12 @@ void line(int y, String s, int size, uint16_t color = 0xffff) {
 }
 bool enabled(int i) { return cfg[names[i]] | false; }
 void advance(int dir) {
-  do
+  for (int attempt = 0; attempt < 4; ++attempt) {
     page = (page + dir + 4) % 4;
-  while (!enabled(page));
+    if (enabled(page))
+      return;
+  }
+  page = 0; // Keep setup reachable if an old configuration has no screens.
 }
 void draw() {
   static int previousPage = -1;
@@ -118,9 +121,16 @@ void draw() {
       updateLine(170, buf, 2, color);
     }
   } else if (page == 3) {
-    updateLine(75, WiFi.SSID().substring(0, 24), 2);
-    updateLine(113, WiFi.localIP().toString(), 2, color);
-    updateLine(149, String(WiFi.RSSI()) + " dBm", 2);
+    String ssid = connected ? WiFi.SSID() : String("Reconnecting...");
+    updateLine(75, ssid, ssid.length() > 26 ? 1 : 2);
+    updateLine(113, connected ? WiFi.localIP().toString() : String(), 2, color);
+    String signal;
+    if (connected) {
+      int dbm = WiFi.RSSI();
+      signal = String(dbm) + " dBm  " +
+               (dbm >= -60 ? "Strong" : dbm >= -75 ? "Fair" : "Weak");
+    }
+    updateLine(149, signal, 2);
   } else {
     auto &r = data_[page - 1];
     updateLine(68,
@@ -139,7 +149,25 @@ void draw() {
        1, 0xadd7);
 }
 
-bool fetch(int i, bool retry = false) {
+// Only the feed worker touches this cache. Never age a cached value from
+// the time of a failed request or overwrite it with an error message.
+void resolveReading(Reading &result, Reading &lastGood, bool valid, uint32_t now) {
+  result.stamp = now ? now : UINT32_MAX; // Zero means no reading yet.
+  if (valid) {
+    lastGood = result;
+  } else if (lastGood.stamp) {
+    snprintf(result.detail, sizeof result.detail, "Stale: %s", result.value);
+    result.detailColor = 0xfda6;
+    strcpy(result.value, lastGood.value);
+    result.stamp = lastGood.stamp;
+  }
+}
+
+enum class FetchResult { Success, RetryConnection, Failed };
+
+FetchResult fetch(int i, bool retry = false) {
+  static Reading lastGood[2] = {};
+  bool valid = false;
   Reading r = {};
   r.detailColor = i ? ST77XX_WHITE : accent[1];
   WiFiClientSecure tls;
@@ -175,7 +203,7 @@ bool fetch(int i, bool retry = false) {
     Serial.printf("%s client %d, TLS %d %s\n", names[i + 1], code, err, message);
     if (i && !retry) {
       h.end();
-      return false;
+      return FetchResult::RetryConnection;
     }
     strcpy(r.value, "Connect failed");
     if (err < -1)
@@ -190,7 +218,10 @@ bool fetch(int i, bool retry = false) {
     snprintf(r.value, sizeof r.value, "HTTP %d", code);
   else if (deserializeJson(d, h.getStream()))
     strcpy(r.value, "Bad response");
-  else if (!i && d["current"]["temperature_2m"].is<float>()) {
+  else if (!i && d["current"]["temperature_2m"].is<float>() &&
+           d["current"]["relative_humidity_2m"].is<int>() &&
+           d["current"]["wind_speed_10m"].is<float>()) {
+    valid = true;
     auto c = d["current"];
     snprintf(r.value, sizeof r.value, "%.1f %s",
              c["temperature_2m"].as<float>(),
@@ -198,7 +229,8 @@ bool fetch(int i, bool retry = false) {
     snprintf(r.detail, sizeof r.detail, "%d%% RH   %.0f km/h",
              c["relative_humidity_2m"].as<int>(),
              c["wind_speed_10m"].as<float>());
-  } else if (i && d["c"].as<double>() > 0) {
+  } else if (i && d["c"].is<double>() && d["c"].as<double>() > 0) {
+    valid = true;
     snprintf(r.value, sizeof r.value, "$%.2f", d["c"].as<double>());
     if (d["dp"].is<float>()) {
       float change = roundf(d["dp"].as<float>() * 100) / 100;
@@ -212,23 +244,28 @@ bool fetch(int i, bool retry = false) {
   } else
     strcpy(r.value, "No data");
   h.end();
+  resolveReading(r, lastGood[i], valid, millis());
   if (i)
     Serial.printf("Stock %s: %s %s (RGB565 %04X)\n",
                   cfg["symbol"].as<const char *>(), r.value, r.detail, r.detailColor);
-  r.stamp = millis();
+  else
+    Serial.printf("Weather: %s %s\n", r.value, r.detail);
   xQueueOverwrite(results[i], &r);
-  return true;
+  return valid ? FetchResult::Success : FetchResult::Failed;
 }
 void worker(void *) {
   uint32_t last[2] = {};
+  uint32_t interval[2] = {};
   for (;;) {
     for (int i = 0; i < 2; i++)
       if (enabled(i + 1) && WiFi.isConnected() && time(nullptr) > 1700000000 &&
-          (!last[i] || millis() - last[i] >= (i ? 60000 : 900000))) {
-        if (!fetch(i)) {
+          millis() - last[i] >= interval[i]) {
+        auto outcome = fetch(i);
+        if (outcome == FetchResult::RetryConnection) {
           delay(1500);
-          fetch(i, true);
+          outcome = fetch(i, true);
         }
+        interval[i] = !i && outcome == FetchResult::Success ? 900000 : 60000;
         last[i] = millis();
       }
     delay(1000);
@@ -286,6 +323,7 @@ void startPortal(const String &choices) {
     out.remove("seconds"); // Older saved configurations
     out.remove("pass");
     out.remove("key");
+    out["hasKey"] = (cfg["key"] | "")[0] != '\0';
     out["token"] = token;
     String json;
     serializeJson(out, json);
@@ -302,6 +340,12 @@ void startPortal(const String &choices) {
     DynamicJsonDocument next(2048);
     for (auto k : {"ssid", "city", "symbol", "tz", "pass", "key"}) {
       String v = web.arg(k);
+      if (String(k) == "symbol") {
+        v.trim();
+        v.toUpperCase();
+      }
+      if (String(k) == "key" || String(k) == "tz")
+        v.trim();
       if ((String(k) == "pass" || String(k) == "key") && !v.length() &&
           cfg.containsKey(k))
         v = cfg[k].as<String>();
@@ -314,7 +358,7 @@ void startPortal(const String &choices) {
       next[k] = v;
     }
     if (web.arg("ssid").isEmpty() || web.arg("ssid").length() > 32 ||
-        web.arg("tz").isEmpty() || web.arg("city").length() > 24)
+        !(next["tz"] | "")[0] || web.arg("city").length() > 24)
       return bad("Check network, location and time zone.");
     int count = 0;
     for (auto k : names) {
@@ -323,10 +367,23 @@ void startPortal(const String &choices) {
     }
     if (!count)
       return bad("Enable a widget.");
+    String startup = web.arg("startup");
+    if (!startup.isEmpty()) {
+      bool valid = false;
+      for (auto name : names)
+        if (startup == name && web.hasArg(name))
+          valid = true;
+      if (!valid)
+        return bad("Choose an enabled startup screen.");
+      next["startup"] = startup;
+    }
+    String symbol = next["symbol"].as<String>();
     if (web.hasArg("Stock") &&
-        (!strlen(next["key"]) || web.arg("symbol").isEmpty()))
+        (!(next["key"] | "")[0] || symbol.isEmpty()))
       return bad("Stock needs a ticker and Finnhub key.");
-    for (char ch : web.arg("symbol"))
+    if (symbol.length() > 12)
+      return bad("Ticker must be at most 12 characters.");
+    for (unsigned char ch : symbol)
       if (!isalnum(ch) && ch != '.' && ch != '-')
         return bad("Invalid ticker");
     for (auto k : {"lat", "lon"}) {
@@ -341,7 +398,8 @@ void startPortal(const String &choices) {
     next["fahrenheit"] = web.hasArg("fahrenheit");
     String json;
     serializeJson(next, json);
-    if (next.overflowed() || !prefs.putString("config", json))
+    if (next.overflowed() || json.length() != measureJson(next) ||
+        prefs.putString("config", json) != json.length())
       return bad("Save failed");
     web.send(200, "text/plain", "Saved. Reconnecting to Wi-Fi...");
     delay(800);
@@ -387,7 +445,6 @@ void portal() {
   line(187, "Open http://192.168.4.1", 2, accent[1]);
   line(219, "Reset to exit without saving", 1);
   startPortal(choices);
-
 }
 
 bool both() { return !digitalRead(36) && !digitalRead(39); }
@@ -412,6 +469,18 @@ void setup() {
     prefs.remove("setup");
   if (deserializeJson(cfg, prefs.getString("config")) || both() || force)
     return portal();
+  // A partial or older configuration must never leave navigation with no pages.
+  int first = -1;
+  for (int i = 0; i < 4; ++i) {
+    if (!enabled(i))
+      continue;
+    if (first < 0)
+      first = i;
+    if (cfg["startup"] == names[i])
+      first = i;
+  }
+  if (first < 0 || !(cfg["ssid"] | "")[0] || !(cfg["tz"] | "")[0])
+    return portal();
   lcd.fillScreen(bg);
   line(90, "Joining Wi-Fi", 3);
   WiFi.mode(WIFI_STA);
@@ -429,40 +498,54 @@ void setup() {
   startPortal(scanChoices());
   for (auto &q : results)
     q = xQueueCreate(1, sizeof(Reading));
-  page = 3;
-  advance(1);
+  page = first;
   draw();
   xTaskCreate(worker, "feeds", 12288, nullptr, 1, nullptr);
 }
+// Resolve a gesture on release so a staggered A+B press never changes pages.
+int navigationStep(uint8_t buttons, uint32_t now) {
+  static uint8_t sample = 0, stable = 0, gesture = 0;
+  static uint32_t since = 0;
+  if (buttons != sample) {
+    sample = buttons;
+    since = now;
+  }
+  if (now - since < 25)
+    return 0;
+  if (stable != sample) {
+    stable = sample;
+    if (!stable) {
+      int step = gesture == 1 ? -1 : gesture == 2 ? 1 : 0;
+      gesture = 0;
+      return step;
+    }
+    gesture |= stable;
+  }
+  if (stable == 3 && now - since >= 1500) {
+    prefs.putBool("setup", true);
+    ESP.restart();
+  }
+  return 0;
+}
+
 void loop() {
   web.handleClient();
   if (configuring) {
     delay(2);
     return;
   }
-  static uint32_t held = 0, paint = 0, lastPress = 0;
-  static bool down = false;
-  if (both()) {
-    if (!held)
-      held = millis();
-    if (millis() - held > 1500) {
-      prefs.putBool("setup", true);
-      ESP.restart();
-    }
-  } else
-    held = 0;
-  bool pressed = !digitalRead(36) || !digitalRead(39);
+  static uint32_t paint = 0;
+  uint8_t buttons = (!digitalRead(36) ? 1 : 0) | (!digitalRead(39) ? 2 : 0);
+  int step = navigationStep(buttons, millis());
   bool refresh = false;
-  if (pressed && !down && millis() - lastPress > 200) {
-    advance(digitalRead(36) ? 1 : -1);
-    lastPress = millis();
+  if (step) {
+    advance(step);
     refresh = true;
   }
-  down = pressed;
   for (int i = 0; i < 2; i++)
     if (xQueueReceive(results[i], &data_[i], 0) && page == i + 1)
       refresh = true;
-  if (refresh || millis() - paint >= 10000) {
+  if (refresh || millis() - paint >= (page == 0 ? 1000u : 10000u)) {
     draw();
     paint = millis();
   }

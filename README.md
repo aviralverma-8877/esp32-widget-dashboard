@@ -19,7 +19,7 @@ Adjust the serial port as needed. To recreate dashboard.bin after building, run 
 
 1. Scan the QR code on the setup screen with your phone's camera or Wi-Fi scanner and confirm the prompt to join. You can also select the Widget-xxxx hotspot and enter the displayed password manually. The password changes each time setup starts. Stay connected if your phone warns that the network has no internet.
 2. Open http://192.168.4.1 in a browser with JavaScript enabled. Enter the exact 2.4 GHz Wi-Fi name and password. Select Open network for a network without a password.
-3. Pick screens and a POSIX time zone. UTC is the default. For example, use EST5EDT,M3.2.0,M11.1.0 for New York.
+3. Pick screens and a POSIX time zone. Choose an enabled screen under **Screen on startup**, or leave the default to open the first enabled screen. UTC is the default. For example, use EST5EDT,M3.2.0,M11.1.0 for New York.
 4. Save and restart. The setup network closes. If joining fails within 25 seconds, setup returns with a new key. Reset to retry the saved network.
 5. Tap A or B for previous or next. The selected screen stays visible while data refreshes. Hold both for 1.5 seconds to reopen setup. You can also hold both while resetting. Blank password and key fields retain stored values unless explicitly cleared.
 
@@ -31,13 +31,13 @@ Use a trusted network. HTTP does not encrypt submitted settings. Keep the displa
 
 - Clock uses NTP and 24-hour local time. Allow access to UDP port 123. HTTPS feeds wait for time synchronization.
 - Weather uses Open-Meteo current conditions every 15 minutes. Enter decimal latitude and longitude, negative for south and west. London is the initial example. Changing the label alone does not change the coordinates. Wind stays in km/h. Data by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- Stock requests one US ticker in USD every minute when enabled. Get a personal key from [Finnhub](https://finnhub.io/). Quotes can be delayed. The age shown is time since the request, independent of trading hours.
-- Network shows SSID, IP and signal strength. The top dot indicates Wi-Fi connectivity. Red means disconnected.
+- Stock requests one US ticker in USD every minute when enabled. Get a personal key from [Finnhub](https://finnhub.io/). Quotes can be delayed. The age shown is time since the last successful request when displaying a quote, independent of trading hours.
+- Network shows SSID, IP and signal strength in dBm with a Strong, Fair or Weak label. The top dot indicates Wi-Fi connectivity. Red means disconnected.
 
-Use short ASCII labels for the built-in font. The clock and network screens start enabled. A single enabled screen stays visible. HTTP errors retry on the next scheduled update. Check Wi-Fi, NTP, API credentials and provider limits if errors persist.
+Use short ASCII labels for the built-in font. The clock and network screens start enabled. A single enabled screen stays visible. After a failed update, the display keeps the last good reading with an amber stale warning and its original age. Failed weather updates retry after one minute. Check Wi-Fi, NTP, API credentials and provider limits if errors persist.
 
 ## Hardware and dependencies
 
-ST7789 landscape 320×240, rotation 1, inversion off, 24 MHz SPI. SCLK 18, MOSI 23, MISO 19, CS 25, DC 26, RST 27. SD CS 33 and touch CS 13 are parked high. Buttons A and B use GPIO36 and GPIO39 with the board's external pull-ups. GPS, RS-232 and Bluetooth are unused.
+ST7789 landscape 320×240, rotation 3, inversion off, 24 MHz SPI. SCLK 18, MOSI 23, MISO 19, CS 25, DC 26, RST 27. SD CS 33 and touch CS 13 are parked high. Buttons A and B use GPIO36 and GPIO39 with the board's external pull-ups. GPS, RS-232 and Bluetooth are unused.
 
 The checked-in roots.bin contains public trust anchors derived from Mozilla via certifi (MPL 2.0). Regenerate with python bundle.py after installing certifi and cryptography. Rebuild after updating trust anchors.
