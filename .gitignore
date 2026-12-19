@@ -1,0 +1,7 @@
+.pio/
+.vscode/
+compile_commands.json
+dashboard.zip
+__pycache__/
+.venv/
+.env
