@@ -1,3 +1,4 @@
+#include "market.h"
 #include "portal.h"
 #include "stock_ca.h"
 #include <Adafruit_ST7789.h>
@@ -141,7 +142,15 @@ void draw() {
                        : (now < 1700000000 ? "Waiting for NTP" : "Loading...");
     updateLine(103, v, min(6, 50 / max(1, int(v.length()))));
     updateLine(169, r.detail, strlen(r.detail) > 25 ? 1 : 2, r.detailColor);
-    updateLine(191, r.stamp ? "Fetched " + String((millis() - r.stamp) / 60000) + " min ago" : String(), 1);
+    String age;
+    if (r.stamp) {
+      uint32_t seconds = (millis() - r.stamp) / 1000;
+      age = seconds < 60 ? String(seconds) + "s" : String(seconds / 60) + " min";
+      age = "Fetched " + age + " ago";
+      if (page == 2)
+        age += market::pollSeconds(now) == 15 ? "  |  Market hours" : "  |  After hours";
+    }
+    updateLine(191, age, 1);
   }
   updateLine(216,
        connected ? "Setup at http://" + WiFi.localIP().toString()
@@ -254,21 +263,41 @@ FetchResult fetch(int i, bool retry = false) {
   return valid ? FetchResult::Success : FetchResult::Failed;
 }
 void worker(void *) {
-  uint32_t last[2] = {};
-  uint32_t interval[2] = {};
+  uint32_t weatherStart = 0, weatherWait = 0;
+  uint32_t stockStart = 0;
+  int previousPeriod = 0;
+  bool stockFailed = false;
   for (;;) {
-    for (int i = 0; i < 2; i++)
-      if (enabled(i + 1) && WiFi.isConnected() && time(nullptr) > 1700000000 &&
-          millis() - last[i] >= interval[i]) {
-        auto outcome = fetch(i);
+    time_t now = time(nullptr);
+    if (WiFi.isConnected() && now > 1700000000) {
+      const int period = market::pollSeconds(now);
+      const bool stocks = enabled(2);
+      // Start-to-start timing avoids adding network latency to every period.
+      // Refresh on session transitions, but respect backoff after errors.
+      if (stocks && (!previousPeriod ||
+          (!stockFailed && previousPeriod != period) ||
+          millis() - stockStart >= (stockFailed ? 60000u : period * 1000u))) {
+        stockStart = millis();
+        previousPeriod = period;
+        Serial.printf("Quote request %lu ms, target %d s\n",
+                      (unsigned long)stockStart, period);
+        auto outcome = fetch(1);
         if (outcome == FetchResult::RetryConnection) {
           delay(1500);
-          outcome = fetch(i, true);
+          outcome = fetch(1, true);
         }
-        interval[i] = !i && outcome == FetchResult::Success ? 900000 : 60000;
-        last[i] = millis();
+        stockFailed = outcome != FetchResult::Success;
       }
-    delay(1000);
+      // Keep TLS requests serial on the ESP32. Leave room for the next quote
+      // by starting weather shortly after a quote during the trading session.
+      if (enabled(1) && millis() - weatherStart >= weatherWait &&
+          (!stocks || period == 60 || stockFailed || millis() - stockStart < 7000 ||
+           millis() - weatherStart >= weatherWait + 30000)) {
+        weatherStart = millis();
+        weatherWait = fetch(0) == FetchResult::Success ? 900000 : 60000;
+      }
+    }
+    delay(250);
   }
 }
 
@@ -545,7 +574,7 @@ void loop() {
   for (int i = 0; i < 2; i++)
     if (xQueueReceive(results[i], &data_[i], 0) && page == i + 1)
       refresh = true;
-  if (refresh || millis() - paint >= (page == 0 ? 1000u : 10000u)) {
+  if (refresh || millis() - paint >= (page == 0 || page == 2 ? 1000u : 10000u)) {
     draw();
     paint = millis();
   }
