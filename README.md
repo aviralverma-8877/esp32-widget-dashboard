@@ -4,6 +4,10 @@ Standalone replacement firmware for the SmartEQ adapter board with a 4 MB ESP32-
 
 ## Install
 
+[Open the USB installer](https://aviralverma-8877.github.io/esp32-widget-dashboard/) in desktop Chrome or Edge with a USB data cable. Close serial monitors first. Choose **Update dashboard** to preserve settings on an existing dashboard with the matching partition layout, or **First install** to overwrite the controller and settings. Verify the board is the SmartEQ adapter before confirming.
+
+### PlatformIO
+
 Use PlatformIO Core in this directory with the board connected via USB.
 
     pio run
@@ -41,3 +45,9 @@ Use short ASCII labels for the built-in font. The clock and network screens star
 ST7789 landscape 320×240, rotation 3, inversion off, 24 MHz SPI. SCLK 18, MOSI 23, MISO 19, CS 25, DC 26, RST 27. SD CS 33 and touch CS 13 are parked high. Buttons A and B use GPIO36 and GPIO39 with the board's external pull-ups. GPS, RS-232 and Bluetooth are unused.
 
 The checked-in roots.bin contains public trust anchors derived from Mozilla via certifi (MPL 2.0). Regenerate with python bundle.py after installing certifi and cryptography. Rebuild after updating trust anchors.
+
+## Maintain the web installer
+
+After regenerating dashboard.bin, run `python prepare_installer.py` and commit the updated image and docs directory together. GitHub Pages serves docs from main. The standalone installer bundles esptool-js 0.7.1 and spark-md5 3.0.2. See [licenses](docs/licenses.txt).
+
+For local testing, serve `python -m http.server 8937 --bind 127.0.0.1 --directory docs` and run `python test_installer.py` with Playwright Chromium installed. The test simulates the serial device and does not write hardware.

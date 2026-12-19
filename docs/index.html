@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Widget Dashboard · USB installer</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#09141b;color:#eef8f8;font:16px/1.5 system-ui,sans-serif;--mint:#69efcb;--edge:#30424b}
+main{max-width:990px;padding:0 24px;margin:auto}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header,footer{padding:24px 0;font:13px monospace;color:#a1bfca}header{border-bottom:1px solid var(--edge)}header strong{font:600 17px system-ui;color:white}
+i{display:inline-block;background:var(--mint);width:9px;height:9px;border-radius:50%;margin-right:8px;box-shadow:0 0 16px #69efcb77}
+.grid{display:grid;grid-template-columns:1fr 1.08fr;gap:6%;align-items:center;margin:56px 0}
+h1{font-size:clamp(38px,5vw,58px);letter-spacing:-.055em;line-height:1.05;margin:16px 0}p,small,li{color:#aec3ce}small{display:block;font-size:14px}b,summary{color:white}
+.tag{font:600 12px monospace;letter-spacing:.1em;color:var(--mint)}
+.card{background:#12232d;border:1px solid var(--edge);border-radius:22px;padding:24px}
+label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:14px 12px;border:1px solid var(--edge);border-radius:12px;margin-top:12px}
+label:has(:checked){background:#123637;border-color:var(--mint)}input{accent-color:var(--mint);margin-top:6px;flex:none}
+button{font:700 16px system-ui;width:100%;padding:15px;border:0;background:var(--mint);color:#08231d;border-radius:12px;cursor:pointer;margin:20px 0 8px}button:disabled{opacity:.55;cursor:default}
+button:hover:enabled{background:#9bffe3}a{color:var(--mint)}#status{font-size:14px;margin:4px 0;overflow-wrap:anywhere}
+#status.error,#warning{color:#ffbf93}progress{width:100%;accent-color:var(--mint)}[hidden]{display:none}
+details{padding:18px 0;border-top:1px solid var(--edge)}summary{cursor:pointer}footer{border-top:1px solid var(--edge)}ol{padding-left:22px}li{margin-bottom:10px}
+.board{display:block;width:235px;max-width:90%;margin:26px 0 0;transform:rotate(-4deg)}
+@media(max-width:730px){.grid{grid-template-columns:1fr;gap:18px;margin:26px 0}.board{display:none}.card{padding:16px}main{padding:0 16px}header{padding:14px 0}}
+</style>
+<main>
+<header><strong><i></i>Widget Dashboard</strong><span>ESP32 / 4 MB</span></header>
+<div class="grid">
+<section>
+<span class="tag">USB INSTALLER</span>
+<h1>Flash your<br>dashboard.</h1>
+<p>Connect your SmartEQ adapter with a USB data cable. Close any serial monitors, then choose the board’s serial port in desktop Chrome or Edge.</p>
+<svg aria-hidden="true" class="board" viewBox="0 0 240 138" fill="none">
+<rect x="2" y="2" width="236" height="134" rx="12" fill="#183541" stroke="#42717d" stroke-width="2"/>
+<path d="M15 22V66H32M225 112V76H195M212 13H150" stroke="#4d8793"/>
+<g fill="#071017" stroke="#739397" stroke-width="3"><circle cx="14" cy="14" r="5"/><circle cx="226" cy="14" r="5"/><circle cx="14" cy="124" r="5"/><circle cx="226" cy="124" r="5"/></g>
+<rect x="31" y="10" width="160" height="118" rx="6" fill="#030d14" stroke="#526875"/>
+<path d="M44 36H177" stroke="#31434c"/>
+<g fill="#69efcb" font-family="monospace"><text x="44" y="28" font-size="11">Stock</text><circle cx="172" cy="24" r="3"/><text x="111" y="55" text-anchor="middle" font-size="12">MU</text><text x="111" y="85" text-anchor="middle" fill="white" font-size="28">$128.40</text><text x="111" y="108" text-anchor="middle" font-size="11">+1.24% today</text></g>
+<g fill="#92adb8"><rect x="201" y="38" width="21" height="21" rx="5"/><rect x="201" y="76" width="21" height="21" rx="5"/></g><g fill="#12232d"><circle cx="211" cy="48" r="7"/><circle cx="211" cy="86" r="7"/></g>
+</svg>
+</section>
+<section class="card">
+<div class="row"><b>Installation mode</b><span class="tag" id="version">ESP32</span></div>
+<label><input type="radio" name="mode" value="update" checked><span><b>Update dashboard</b><small>For an existing Widget Dashboard. Keeps your Wi-Fi and widget settings.</small></span></label>
+<label><input type="radio" name="mode" value="full"><span><b>First install</b><small>Installs the bootloader, partitions and dashboard on an ESP32-WROOM-32.</small></span></label>
+<label id="warning" hidden><input type="checkbox" id="ack">I understand this replaces the original controller firmware and overwrites saved settings.</label>
+<button id="connect" disabled>Connect via USB</button>
+<progress max="100" value="0" hidden></progress>
+<p id="status" role="status">Loading installer…</p>
+<noscript>Enable JavaScript to flash over USB.</noscript>
+</section>
+</div>
+<details open><summary>What happens after flashing?</summary>
+<p>After a first install, scan the display’s QR code, join the setup hotspot and open <a href="http://192.168.4.1/">192.168.4.1</a>. Save your 2.4 GHz Wi-Fi settings. After an update, use the address shown on the display.</p></details>
+<details><summary>Can’t find the serial port?</summary><p>Try another data cable or USB port. Close PlatformIO and any other app using the port. Select the USB serial adapter, often labelled CH340. If connection fails, hold BOOT while connecting and release it once the board is detected.</p></details>
+<footer><a href="dashboard.bin" download>Download full image · 0x0</a><a href="licenses.txt">Software licenses</a></footer>
+</main>
+<script type="module" src="installer.js"></script>
+</html>
